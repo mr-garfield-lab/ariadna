@@ -1,0 +1,191 @@
+"""Taller de tacto: un agente «palpa» su modelo 3D y lee cómo va quedando, sin depender de imágenes.
+  py -3.12 tacto.py MODELO.blend|.glb [--salida CARPETA] [--tris 8000]   # una vez: tacto.json + tacto.md
+  py -3.12 tacto.py MODELO.blend --taller                                  # vigila el archivo y avisa de lo que cambia
+El trabajo lo hace tacto_blender.py dentro de Blender -b (sin ventana). tacto.md trae la silueta en braille, el relieve,
+los cortes y el veredicto contra las reglas; está pensado para que lo lea otra IA."""
+import argparse, json, subprocess, sys, time
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+import os
+BLENDER = os.environ.get("BLENDER_EXE") or r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"  # BLENDER_EXE si lo tienes en otro sitio
+
+
+def palpar(modelo, salida, tris, nivel="estandar", tris_max=None, eje_largo=None, ver=False):
+    salida.mkdir(parents=True, exist_ok=True)
+    js = salida / "tacto.json"
+    orden = ([BLENDER] if ver else [BLENDER, "-b"]) + ["--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
+             "--python", str(AQUI / "tacto_blender.py"), "--", str(modelo), str(js), "--nivel", nivel]
+    orden += (["--tris", str(tris)] if tris else []) + (["--tris-max", str(tris_max)] if tris_max else []) + (["--eje-largo", eje_largo] if eje_largo else [])
+    if ver:
+        # Con ventana: el modelo se ve en Blender mientras se palpa y la ventana se queda abierta para mirarlo (la cierra la persona).
+        js.unlink(missing_ok=True)
+        proc = subprocess.Popen(orden, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        t0 = time.time()
+        while not js.exists():
+            if proc.poll() is not None or time.time() - t0 > 900:
+                raise RuntimeError("Blender se cerró antes de terminar de palpar")
+            time.sleep(1)
+        time.sleep(1)  # que termine de escribir el JSON
+    else:
+        r = subprocess.run(orden, capture_output=True, text=True, timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0 or not js.exists():
+            raise RuntimeError("Blender falló:\n" + (r.stdout + r.stderr)[-1500:])
+    d = json.loads(js.read_text(encoding="utf-8"))
+    (salida / "tacto.md").write_text(informe(d), encoding="utf-8")
+    return d
+
+
+def informe(d):
+    r = d["reglas"]
+    s = [f"# Tacto: {Path(d['modelo']).name} — {d['veredicto']}", "",
+         f"{d['piezas']} piezas · {d['triangulos']} triángulos · {d['medidas_m'][0]} × {d['medidas_m'][1]} × {d['medidas_m'][2]} m · "
+         f"{d['apoyos']} puntos de apoyo · {len(d['flotantes'])} flotantes", "",
+         "| Regla | Valor | ¿Cumple? |", "| --- | --- | --- |"]
+    for k, v in r.items():
+        val = {x: y for x, y in v.items() if x not in ("ok", "cuales") and y is not None}
+        s.append(f"| {k} | {val} | {'sí' if v['ok'] else '**no**'} |")
+    s += ["", "Cajas: «area_alineada» es la parte de la superficie en caras planas paralelas a los ejes; «relleno_medio_cortes» cuánto",
+          "llena cada sección horizontal su rectángulo (1 = caja perfecta). Detalle: proporción de saltos de profundidad al palpar.", ""]
+    m, so = d["malla"], d["sonda"]
+    s += [f"Malla: {m['aristas_no_manifold']} aristas de más de dos caras, {m['bordes_abiertos']} bordes abiertos, "
+          f"{m['caras_que_se_cruzan']} caras que se cruzan, {len(m['normales_invertidas'])} piezas con normales invertidas.", "",
+          f"## Sonda envolvente (sonar de {so['rayos']} rayos)", "",
+          f"Eco {so['eco']} · redondez {so['redondez']} (1 = esfera) · asimetría izquierda-derecha {so['asimetria_izq_der']} (0 = simétrico).",
+          "Mapa como un mapamundi: filas de arriba (norte) a abajo, columnas alrededor; 9 = el casco más lejos del centro, · = sin eco.",
+          "```"] + so["mapa"] + ["```", ""]
+    for v in ("frente", "lado_derecho", "arriba"):
+        e = d["ecos"][v]
+        s += [f"## Eco desde {v.replace('_', ' ')} (lleno {e['lleno']}, detalle {e['detalle']})", "", "Silueta en braille:", "```"] + e["braille"] + ["```",
+              "Relieve (9 = lo más cercano, 0 = lo más lejano):", "```"] + e["relieve"] + ["```",
+              "Relieve local (quita la pendiente: 1-9 sobresale, a-i hundido, . liso, # borde):", "```"] + e["relieve_local"] + ["```", ""]
+    s += ["## Cortes horizontales (de abajo arriba)", "", "| Altura (m) | Relleno de su caja | Esquinas |", "| ---: | ---: | ---: |"]
+    s += [f"| {c['altura']} | {c.get('relleno_de_su_caja', '-')} | {c.get('esquinas', '-')} |" for c in d["cortes"]]
+    pr, rq = d["presupuesto"], d["riqueza"]
+    s += ["", f"## Calidad del modelo: {pr['calidad']} / 100 ({pr['sello']})", "",
+          "Premia el detalle y la mecánica visible; nunca premia recortar. Pesos orientativos, ajustados con los juicios de la persona a ciegas "
+          "(dos parejas): tómalo como brújula, no como nota.", "", "| Componente | Peso | Cumplido |", "| --- | ---: | ---: |"]
+    s += [f"| {k} | {w} | {v} |" for k, (w, v) in pr["calidad_partes"].items()]
+    s += ["", "## Presupuesto orientativo (no es un límite)", "",
+          f"Nivel **{pr['nivel']}** · el modelo tiene **{pr['triangulos']}** triángulos y está **{pr['situacion']}** del rango sugerido "
+          f"**{pr['sugerido'][0]}–{pr['sugerido'][1]}**."]
+    if d["piezas"] == 1:
+        s.append("- En una pieza se aplica la densidad del nivel a la superficie envolvente, con el mínimo de una pieza.")
+    else:
+        s.append(f"- Por piezas ({d['piezas']} × tris por pieza del nivel): {pr['por_piezas'][0]}–{pr['por_piezas'][1]}")
+    s.append(f"- Por superficie envolvente ({rq['tris_por_m2_envolvente']} tris/m² ahora): {pr['por_envolvente'][0]}–{pr['por_envolvente'][1]}")
+    if pr["envolvente_opina"]:
+        s.append(f"- Segunda opinión: {pr['envolvente_opina']} (un modelo muy grande y hueco, o muy compacto, se aparta del reparto por piezas)")
+    if pr["referencia_juego"]:
+        s.append(f"- Referencia del juego: {pr['referencia_juego']} (avisa si se pasa; para unidades en masa se resuelve con un LOD más bajo, no quitando detalle del LOD0)")
+    if pr["limite_duro"]:
+        s.append(f"- **Límite duro pedido: {pr['limite_duro']}**")
+    s += ["", "Lectura: «por debajo» con muchas piezas pobres suele significar chapa; «por encima» pide mirar dónde gasta, no recortar a ciegas.", "",
+          "### Riqueza del modelo", "",
+          "| Medida | Valor |", "| --- | ---: |",
+          f"| Curvatura (aristas con chaflán o curva) | {rq['curvatura']} |", f"| Paneles grandes (superficie en caras ≥ ¼ de su pieza) | {rq['paneles_grandes']} |",
+          f"| Triángulos por pieza (mediana / media) | {rq['tris_por_pieza_p50']} / {rq['tris_por_pieza_media']} |",
+          f"| Formas distintas (de {d['piezas']} piezas) | {rq['formas_distintas']} ({rq['variedad']}) |", f"| Familias de pieza | {rq['familias']} |",
+          f"| Piezas mecánicas (pistones, rótulas, bridas, tubos, cables…) | {rq['piezas_mecanicas']} ({rq['mecanica_pct']} %) |",
+          f"| Perpendicularidad de las piezas grandes (caras a 90°, aunque estén giradas) | {rq['perpendicular_grandes']} |",
+          f"| Perpendicularidad ponderada por la superficie de los paneles | {d['reglas']['parece_de_cajas'].get('perpendicular_paneles', '-')} |",
+          f"| Ortogonalidad (0° o 90°; informativa: una placa o un ala también puntúa alto) | {rq['ortogonalidad_grandes']} |",
+          f"| Bloques: superficie de piezas grandes que son cajas | {rq['bloques_orientados']} ({rq['piezas_bloque']} piezas) |"]
+    s += ["", "### Mapa de las piezas grandes (dónde empieza y dónde acaba cada una)", "",
+          "Caja orientada de cada pieza, en cualquier inclinación: «inicio → fin» sobre su eje mayor, medidas (largo × ancho × alto), cuántos paneles "
+          "planos tiene, cuánto cubren los 6 mayores, si sus caras van a 90° entre sí (ortogonalidad) y cuánto llena su caja.", "",
+          "| Pieza | Inicio → fin (m) | Medidas (m) | Inclinación | Paneles | 6 mayores | Perp. | Relleno | ¿Bloque? |",
+          "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | :---: |"]
+    s += [f"| {x['pieza'][-40:]} | {x['inicio']} → {x['fin']} | {' × '.join(str(v) for v in x['medidas'])} | {x['inclinacion']}° | {x['paneles']} | "
+          f"{x['seis_paneles']} | {x['perpendicular']} | {x['relleno_caja']} | {'sí' if x['bloque'] else ''} |" for x in pr["mapa_piezas_grandes"]]
+    if pr["bloques"]:
+        s += ["", "**Bloques y cómo darles forma:**"]
+        s += [f"- {b['pieza'][-40:]} ({b['area_m2']} m², de {b['inicio']} a {b['fin']}): " + "; ".join(b["consejo"] or ["revisar a ojo"])
+              for b in pr["bloques"]]
+    if pr["consejo_secciones"]:
+        s += ["", f"### Secciones: {pr['consejo_secciones']}", "", "| Sección | Triángulos | % | Piezas |", "| --- | ---: | ---: | ---: |"]
+        s += [f"| {x['seccion']} | {x['tris']} | {x['pct']} | {x['piezas']} |" for x in pr["secciones"]]
+    elif geometria := pr.get("secciones_geometricas"):
+        s += ["", "### Secciones geométricas", "", "Cortes en coordenadas de la escena (m).", ""]
+
+        def cortes_propuestos(nodo, nivel=0):
+            prefijo = "  " * nivel + "- "
+            if isinstance(nodo, str):
+                return [prefijo + nodo]
+            return [prefijo + f"**{nodo['eje']} = {nodo['pos_m']:.4f}** (menor, mayor)"] + [
+                linea for lado in ("menor", "mayor") for linea in cortes_propuestos(nodo[lado], nivel + 1)
+            ]
+
+        s += cortes_propuestos(geometria["cortes"])
+    else:
+        s += ["", f"Saturación: {round(pr['saturacion'] * 100)} % de {pr['referencia_saturacion']}. Con holgura; sin necesidad de seccionar."]
+    if pr["gastan_sin_aportar"]:
+        s += ["", "**Gastan triángulos sin aportar curva** (candidatas a simplificar primero, sin perder detalle visible):"]
+        s += [f"- {g['pieza']}: {g['tris']} tris, curvatura {g['curvatura']}" for g in pr["gastan_sin_aportar"]]
+    if pr["faltan_detalle"]:
+        s += ["", "**Grandes, planas y casi vacías** (candidatas a ganar detalle):"]
+        s += [f"- {g['pieza']}: {g['area_m2']} m², {g['tris']} tris" for g in pr["faltan_detalle"]]
+    s += ["", "## Cortes en los otros ejes", ""]
+    for eje, cs in d["cortes_ejes"].items():
+        s += [f"Perpendiculares a {eje} (posición en m → relleno de su caja): " +
+              " · ".join(f"{c['pos']} → {c.get('relleno_de_su_caja', '-')}" for c in cs), ""]
+    pf = d["perfil"]
+    s += [f"## Perfil de proporciones a lo largo de {pf['eje_largo']}", "", "| Tramo (% del largo) | Ancho (m) | Ancho / máx | Alto (m) | Alto / máx |",
+          "| ---: | ---: | ---: | ---: | ---: |"]
+    s += [f"| {x['pos_pct']} | {x['ancho']} | {x['ancho_rel']} | {x['alto']} | {x['alto_rel']} |" for x in pf["tramos"]]
+    s += ["", "## Bultos (vértices que se separan mucho de sus vecinos)", ""]
+    s += [f"- {b['pieza']} en {b['pos_m']} m (desde la esquina mínima del modelo): {b['desviacion_mm']} mm"
+          + (f", a {b['distancia_m']} m del anclaje «{b['cerca_de']}»" if "cerca_de" in b else "") for b in d["bultos"]] or ["Ninguno."]
+    if d.get("anclajes"):
+        s += ["", "## Anclajes (kit_cadena): radio declarado frente al palpado", "",
+              "Si el palpado es mucho mayor, algo sobresale ahí; si sale vacío, el anclaje quedó fuera de la pieza.", "",
+              "| Anclaje | Cadena | Radio declarado (m) | Radio palpado (m) | Rayos con eco (de 24) |", "| --- | --- | ---: | ---: | ---: |"]
+        s += [f"| {a['anclaje']} | {a['cadena']} | {a['radio_declarado']} | {a['radio_palpado']} | {a['rayos_con_eco']} |" for a in d["anclajes"]]
+    if d["ignorados"]:
+        s += ["", f"Escenografía ignorada (no es el modelo): {', '.join(d['ignorados'][:8])}"]
+    return "\n".join(s) + "\n"
+
+
+def diferencias(a, b):
+    """Lo que cambió entre dos palpados, en una línea por cosa."""
+    out = []
+    for k, f in (("piezas", lambda d: d["piezas"]), ("triángulos", lambda d: d["triangulos"]), ("flotantes", lambda d: len(d["flotantes"])),
+                 ("área alineada con ejes", lambda d: d["superficie"]["area_alineada_con_ejes"]),
+                 ("detalle", lambda d: d["reglas"]["detalle_minimo"]["valor"]), ("curvatura", lambda d: d["riqueza"]["curvatura"]), ("calidad", lambda d: d["presupuesto"]["calidad"]),
+                 ("piezas mecánicas", lambda d: d["riqueza"]["piezas_mecanicas"]), ("situación del presupuesto", lambda d: d["presupuesto"]["situacion"]),
+                 ("veredicto", lambda d: d["veredicto"])):
+        if f(a) != f(b):
+            out.append(f"{k}: {f(a)} → {f(b)}")
+    return out or ["sin cambios que se noten al tacto"]
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")  # la consola de Windows no imprime braille ni flechas en cp1252
+    ap = argparse.ArgumentParser()
+    ap.add_argument("modelo", type=Path)
+    ap.add_argument("--salida", type=Path)
+    ap.add_argument("--tris", type=int, default=None, help="referencia del juego: avisa si se pasa, no hace fallar")
+    ap.add_argument("--tris-max", type=int, default=None, help="único límite duro: falla si se pasa")
+    ap.add_argument("--nivel", choices=("masas", "estandar", "heroe"), default="estandar", help="rango de detalle esperado")
+    ap.add_argument("--eje-largo", choices=("x", "y"), help="eje longitudinal del perfil y de las secciones")
+    ap.add_argument("--ver", action="store_true", help="abre Blender con ventana para ver el modelo mientras se palpa (opcional)")
+    ap.add_argument("--taller", action="store_true", help="vigila el archivo y vuelve a palpar cuando cambia")
+    a = ap.parse_args()
+    sal = a.salida or a.modelo.parent / "_tacto"
+    d = palpar(a.modelo, sal, a.tris, a.nivel, a.tris_max, a.eje_largo, a.ver)
+    print(f"TACTO {d['veredicto']}: {d['piezas']} piezas, {d['triangulos']} tris, flotantes {len(d['flotantes'])}, "
+          f"área alineada {d['superficie']['area_alineada_con_ejes']}, detalle {d['reglas']['detalle_minimo']['valor']} → {sal / 'tacto.md'}")
+    if not a.taller:
+        return 0 if d["veredicto"] == "PASS" else 1
+    visto = a.modelo.stat().st_mtime
+    while True:  # modo taller: cada guardado del modelo se vuelve a palpar
+        time.sleep(15)
+        if a.modelo.stat().st_mtime != visto:
+            visto = a.modelo.stat().st_mtime
+            nuevo = palpar(a.modelo, sal, a.tris, a.nivel, a.tris_max, a.eje_largo)
+            print(time.strftime("%H:%M"), "·", " · ".join(diferencias(d, nuevo)), flush=True)
+            d = nuevo
+
+
+if __name__ == "__main__":
+    sys.exit(main())
