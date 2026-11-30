@@ -72,6 +72,15 @@ py -3.12 visor/visor.py CARPETA_SALIDA/pata.blend --salida CARPETA_SALIDA/revisi
 La primera deja `pata.blend`, una lámina de cuatro vistas y la tabla de anclajes, y falla si las comprobaciones no cuadran.
 La segunda palpa el modelo (en `taller_tacto/tacto.py` hay una constante `BLENDER` con la ruta a Blender: cámbiala si lo tienes en otro sitio).
 
+Otras dos pruebas que vienen en el repositorio:
+
+```
+blender -b --factory-startup --python kit_hardsurface/render_pruebas_kit.py      # catálogo de piezas: uniones y medida anti-cubo
+py -3.12 taller_tacto/probar_cajas.py                                            # un cubo falla la regla de cajas y un disco pasa
+```
+
+Resultados al prepararlo: el catálogo da `KIT_PRUEBAS_OK` (15 familias, 46 piezas unidas, 0 flotantes) y la prueba de cajas da FALLA, FALLA y PASS, como se espera.
+
 Resultado medido al preparar este repositorio: la pata da 14 anclajes, 38 piezas, 12.812 triángulos, 0 piezas flotantes y `TACTO PASS`; el visor da `PASS`, calidad 89/100.
 
 ## Verlo en pantalla (opcional)

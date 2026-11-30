@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 *.blend1
+_tmp_kit/
+taller_tacto/pruebas/
+kit_hardsurface/vistas_prueba_kit.png

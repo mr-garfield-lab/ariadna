@@ -46,7 +46,7 @@ ens.agregar_casco_octogonal(sub, "proa", (0, -2, 2), (0, 2, 2.2), 2.4, 1.2, 1.8,
 Generar vistas de prueba y validar el kit:
 
 ```powershell
-& "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --factory-startup --disable-autoexec --python-exit-code 1 --python it_hardsurface\render_pruebas_kit.py
+& "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --factory-startup --disable-autoexec --python-exit-code 1 --python kit_hardsurface/render_pruebas_kit.py
 ```
 
 Salida verificada: `vistas_prueba_kit.png`.

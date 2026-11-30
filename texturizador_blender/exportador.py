@@ -14,7 +14,10 @@ RAIZ_LEGACY = pathlib.Path(__file__).resolve().parent.parent.parent / "texturiza
 if str(RAIZ_LEGACY) not in sys.path:
     sys.path.insert(0, str(RAIZ_LEGACY))
 
-from texturizador.auditor import auditar as auditar_legacy, leer_glb  # type: ignore[import-not-found]
+try:  # auditoría de GLB: necesita un paquete externo que este repositorio no incluye; el resto del módulo funciona sin él
+    from texturizador.auditor import auditar as auditar_legacy, leer_glb  # type: ignore[import-not-found]
+except ImportError:
+    auditar_legacy = leer_glb = None
 
 
 def _chunk_png(ctype: bytes, data: bytes) -> bytes:

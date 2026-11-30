@@ -10,7 +10,7 @@ flotantes y apoyos; la **sonda envolvente** rodea el modelo con 642 emisores com
 ```powershell
 py -3.12 tacto.py MODELO.blend --salida CARPETA [--tris 8000]   # una vez → tacto.json y tacto.md (exit 0 = PASS)
 py -3.12 tacto.py MODELO.blend --taller                           # mientras modelas: cada vez que guardas, avisa de lo que cambió
-py -3.12 probar.py                                                # prueba: el boceto Lego falla y el Caimán pasa
+py -3.12 probar_cajas.py                                         # prueba: un cubo falla la regla de cajas y un disco pasa
 ```
 
 Ejemplo del modo taller: `05:00 · piezas: 51 → 355 · área alineada con ejes: 0.801 → 0.577 · veredicto: FALLA → PASS`.

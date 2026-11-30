@@ -25,14 +25,13 @@ bpy.ops.wm.save_as_mainfile(filepath=str(salida / 'disco.blend'))
 
 
 def main():
-    caza = AQUI.parent.parent / "caza" / "malla_ia" / "caza_ia4.glb"
     ruta = AQUI / "pruebas" / "cajas"
     ruta.mkdir(parents=True, exist_ok=True)
     subprocess.run([BLENDER, "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
                     "--python-expr", MALLAS_DE_PRUEBA, "--", str(ruta)],
-                   check=True, creationflags=0x08000000)
+                   check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     casos = [(ruta / "cubo.blend", False), (ruta / "cubo_girado.blend", False),
-             (ruta / "disco.blend", True), (caza, True)]
+             (ruta / "disco.blend", True)]
     for modelo, esperado in casos:
         informe = palpar(modelo, ruta / modelo.stem, tris=None)
         regla = informe["reglas"]["parece_de_cajas"]
