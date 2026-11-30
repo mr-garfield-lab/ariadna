@@ -1,3 +1,11 @@
+# Tramoya
+
+*La maquinaria detrás del escenario, para que una IA modele en 3D.*
+
+En el teatro, la **tramoya** es lo que nadie ve y hace que todo se mueva: poleas, contrapesos, hilos. Este kit hace lo mismo con un modelo 3D.
+Es un kit de Python para Blender en el que el agente construye con **anclajes** (los puntos de los que cuelga cada pieza), el **taller de tacto**
+palpa el resultado como un ensayo general, y el **visor** hace de crítico: da un veredicto **PASS / FALLA** con sus motivos.
+
 # Kit de modelado 3D para agentes de IA (Blender)
 
 **Que una IA modele en 3D sin que las piezas queden flotando.** Un kit de Python para Blender en el que el agente construye
