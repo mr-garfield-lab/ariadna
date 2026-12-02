@@ -38,6 +38,10 @@ encajan. La causa es que coloca cada pieza con coordenadas sueltas y tiene que c
   tu archivo) y muestra PASS / FALLA, la calidad y los motivos. Instalación: Edit > Preferences > Add-ons > Install from Disk > ese archivo, y
   en sus preferencias eliges la carpeta de este repositorio.
 - **`texturizador_blender`**: solo los módulos de materiales y exportación que usa `kit_hardsurface`.
+- **`movimiento`** (nuevo): **revisión en movimiento** para modelos con esqueleto. Mueve el esqueleto y mide piel rasgada, hoyos y bultos que solo salen al posar,
+  piel que se pliega sobre sí misma (cruces de la malla, separando los contactos naturales) y en qué ha empeorado frente a la versión anterior; una **auditoría de
+  soportes** (un hueso que sostiene medio cuerpo, huesos sin peso); un **mapa anatómico** de 39 regiones sacado del esqueleto; y una **receta de capas** que reconstruye
+  un modelo aplicando capas sobre una base y comprueba que cada una solo tocó su zona. Ver `movimiento/LEEME.md`.
 
 ## Ejemplo
 
