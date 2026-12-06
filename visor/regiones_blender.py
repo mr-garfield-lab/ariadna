@@ -2,7 +2,7 @@
 blender -b MODELO.blend --python regiones_blender.py -- SALIDA.blend SALIDA_DIR
 
 Por qué: las capas y las revisiones hablaban de franjas de altura («de 0,74 a 1,04 m»), que se rompen si cambian las proporciones, y una revisión no puede saber si un
-pliegue es natural (la cara interna del codo al doblarlo) o un defecto sin saber dónde está (lo señaló una revisión externa). Las regiones se calculan desde el
+pliegue es natural (la cara interna del codo al doblarlo) o un defecto sin saber dónde está (lo señaló la revisión externa de GPT). Las regiones se calculan desde el
 esqueleto (qué hueso manda en cada vértice, dónde está a lo largo de ese hueso) y la orientación de la piel en reposo (delante, detrás, dentro, fuera), así que se
 vuelven a calcular igual en cualquier versión del cuerpo, sin depender de números de vértice. Se guardan los nombres en `regiones.json` y un mapa en color."""
 import json
@@ -15,9 +15,43 @@ import numpy as np
 a = sys.argv[sys.argv.index("--") + 1:]
 SALIDA, CARPETA = a[0], Path(a[1])
 CARPETA.mkdir(parents=True, exist_ok=True)
-arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
-piel = max((o for o in bpy.data.objects if o.type == "MESH" and not o.hide_render and any(m.type == "ARMATURE" for m in o.modifiers)),
-           key=lambda o: len(o.data.vertices))
+arm = next((o for o in bpy.data.objects if o.type == "ARMATURE"), None)
+if arm is None:
+    raise SystemExit("No se encontro ninguna armadura en el archivo .blend.")
+candidatas_piel = [o for o in bpy.data.objects if o.type == "MESH" and not o.hide_render and any(m.type == "ARMATURE" for m in o.modifiers)]
+if not candidatas_piel:
+    raise SystemExit("No se encontro ninguna malla con modificador ARMATURE visible para render.")
+piel = max(candidatas_piel, key=lambda o: len(o.data.vertices))
+
+HUESOS_ANATOMICOS = ("rodilla_D", "rodilla_I", "codo_D", "codo_I", "muneca_D", "muneca_I", "tobillo_D", "tobillo_I")
+faltantes = [h for h in HUESOS_ANATOMICOS if h not in arm.data.bones]
+if faltantes:
+    # Degradacion limpia para rigs no-Ariadna (Mixamo, Rigify, robots, genericos):
+    # purgar cualquier atributo/propiedad `region`/`regiones` obsoleto para evitar que
+    # deformacion_blender.py reactive un mapa inaplicable y suprima autointersecciones reales.
+    at_viejo = piel.data.attributes.get("region")
+    if at_viejo is not None:
+        piel.data.attributes.remove(at_viejo)
+    if "regiones" in piel.keys():
+        del piel["regiones"]
+    piel["regiones_aplicable"] = False
+    (CARPETA / "regiones.json").write_text(
+        json.dumps(
+            {
+                "malla": piel.name,
+                "aplicable": False,
+                "motivo": "armadura sin nomenclatura anatomica Ariadna",
+                "huesos_faltantes": faltantes,
+                "regiones": {},
+            },
+            ensure_ascii=False,
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
+    bpy.ops.wm.save_as_mainfile(filepath=SALIDA)
+    print(f"REGIONES OMITIDAS (rig no-Ariadna; faltan {len(faltantes)} huesos: {', '.join(faltantes)})")
+    sys.exit(0)
 M = np.array(piel.matrix_world)
 n = len(piel.data.vertices)
 co, nor = np.empty(n * 3), np.empty(n * 3)
@@ -141,6 +175,7 @@ cod = np.array([indice[r] for r in region], dtype=np.int32)
 at = piel.data.attributes.get("region") or piel.data.attributes.new("region", "INT", "POINT")
 at.data.foreach_set("value", cod)
 piel["regiones"] = json.dumps(nombres, ensure_ascii=False)  # la leyenda viaja con la malla: quien lea `region` no necesita el archivo json
+piel["regiones_aplicable"] = True
 piel.data.calc_loop_triangles()
 tri = np.empty(len(piel.data.loop_triangles) * 3, dtype=np.int64)
 piel.data.loop_triangles.foreach_get("vertices", tri)
@@ -150,7 +185,7 @@ area = np.zeros(n)
 np.add.at(area, tri.ravel(), np.repeat(np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1) / 6, 3))
 resumen = {r: {"codigo": indice[r], "vertices": int((cod == indice[r]).sum()), "area_cm2": round(float(area[cod == indice[r]].sum()) * 1e4, 1),
                "z_m": [round(float(z[cod == indice[r]].min()), 3), round(float(z[cod == indice[r]].max()), 3)]} for r in nombres}
-(CARPETA / "regiones.json").write_text(json.dumps({"malla": piel.name, "regiones": resumen}, ensure_ascii=False, indent=1), encoding="utf-8")
+(CARPETA / "regiones.json").write_text(json.dumps({"malla": piel.name, "aplicable": True, "regiones": resumen}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 # mapa de color: un tono por región (vértices pintados de frente y de espalda)
 rng = np.random.default_rng(3)

@@ -3,37 +3,106 @@
   py -3.12 tacto.py MODELO.blend --taller                                  # vigila el archivo y avisa de lo que cambia
 El trabajo lo hace tacto_blender.py dentro de Blender -b (sin ventana). tacto.md trae la silueta en braille, el relieve,
 los cortes y el veredicto contra las reglas; está pensado para que lo lea otra IA."""
-import argparse, json, subprocess, sys, time
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
-import os
-BLENDER = os.environ.get("BLENDER_EXE") or r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"  # BLENDER_EXE si lo tienes en otro sitio
+BLENDER = r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"
+FORMATOS = ("braille_legado", "ascii_v2")
+
+sys.path.insert(0, str(AQUI.parent / "visor"))
+from publicacion import (
+    HUELLA_SHA256, NOMBRE_PROFUNDIDAD, aplicar_contrato, archivos_temporales, codigo_revision,
+    huella_origen, publicar_tacto,
+)
 
 
-def palpar(modelo, salida, tris, nivel="estandar", tris_max=None, eje_largo=None, ver=False):
-    salida.mkdir(parents=True, exist_ok=True)
-    js = salida / "tacto.json"
-    orden = ([BLENDER] if ver else [BLENDER, "-b"]) + ["--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
-             "--python", str(AQUI / "tacto_blender.py"), "--", str(modelo), str(js), "--nivel", nivel]
-    orden += (["--tris", str(tris)] if tris else []) + (["--tris-max", str(tris_max)] if tris_max else []) + (["--eje-largo", eje_largo] if eje_largo else [])
-    if ver:
-        # Con ventana: el modelo se ve en Blender mientras se palpa y la ventana se queda abierta para mirarlo (la cierra la persona).
-        js.unlink(missing_ok=True)
-        proc = subprocess.Popen(orden, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        t0 = time.time()
-        while not js.exists():
-            if proc.poll() is not None or time.time() - t0 > 900:
-                raise RuntimeError("Blender se cerró antes de terminar de palpar")
-            time.sleep(1)
-        time.sleep(1)  # que termine de escribir el JSON
-    else:
-        r = subprocess.run(orden, capture_output=True, text=True, timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if r.returncode != 0 or not js.exists():
-            raise RuntimeError("Blender falló:\n" + (r.stdout + r.stderr)[-1500:])
-    d = json.loads(js.read_text(encoding="utf-8"))
-    (salida / "tacto.md").write_text(informe(d), encoding="utf-8")
-    return d
+def constante_json_invalida(valor):
+    raise ValueError(f"Constante fuera de JSON: {valor}")
+
+
+def validar_medicion(bandera, ruta, formato):
+    if formato != "ascii_v2":
+        raise ValueError(f"{bandera} requiere --formato ascii_v2.")
+    try:
+        json.loads(Path(ruta).read_text(encoding="utf-8"), parse_constant=constante_json_invalida)
+    except OSError as exc:
+        raise ValueError(f"{bandera}: no se puede leer {ruta}. {exc}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"{bandera}: JSON inválido en {ruta}. {exc}") from exc
+
+
+def indice_ascii_previo(md):
+    # Compatibilidad con respuestas sin versión que declaran nombre y SHA-256 en el texto.
+    patron = rf"^({NOMBRE_PROFUNDIDAD})[ \t]+({HUELLA_SHA256})$"
+    referencias = re.findall(patron, md.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    profundidad = {nombre: {"archivo": nombre, "sha256": huella} for nombre, huella in referencias}
+    if not profundidad or len(profundidad) != len(referencias):
+        raise ValueError("Falta un índice de profundidad válido para --formato ascii_v2.")
+    return {"texto": md.name, "profundidad": profundidad}
+
+
+def palpar(modelo, salida, tris, nivel="estandar", tris_max=None, eje_largo=None, *,
+           suelo_z=None, modo_apoyo=None, formato="braille_legado", contrato="legado",
+           roi=None, sonda=None):
+    if formato not in FORMATOS:
+        raise ValueError(f"Formato de tacto desconocido: {formato}")
+    mediciones = (("--roi", roi), ("--sonda", sonda))
+    for bandera, ruta in mediciones:
+        if ruta is not None:
+            validar_medicion(bandera, ruta, formato)
+    modelo, salida = Path(modelo).resolve(), Path(salida).resolve()
+    if not modelo.is_file():
+        raise FileNotFoundError(f"No existe el modelo {modelo}.")
+    blender = (os.environ.get("ARIADNA_BLENDER") or os.environ.get("VISOR_BLENDER")
+               or os.environ.get("BLENDER_EXE") or shutil.which("blender") or BLENDER)
+    origen = huella_origen(modelo) if contrato == "v2" else None
+    with archivos_temporales(salida, "tacto") as temporal:
+        js, md = temporal / "tacto.json", temporal / "tacto.md"
+        args = [blender, "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
+                "--python", str(AQUI / "tacto_blender.py"), "--", str(modelo), str(js),
+                "--nivel", nivel, "--formato", formato]
+        for bandera, valor in (("--tris", tris), ("--tris-max", tris_max), ("--eje-largo", eje_largo),
+                               ("--suelo-z", suelo_z), ("--modo-apoyo", modo_apoyo), *mediciones):
+            if valor is not None:
+                args.extend((bandera, str(valor)))
+        r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           encoding="utf-8", errors="replace", timeout=900,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0 or not js.is_file():
+            raise RuntimeError("Blender falló:\n" + r.stdout[-1500:])
+        d = json.loads(js.read_text(encoding="utf-8"))
+        reescribir = False
+        if formato == "ascii_v2":
+            if not md.is_file():
+                raise RuntimeError("Blender no generó tacto.md para --formato ascii_v2.")
+            if "ascii_v2" not in d:
+                if "formato" in d or "version_esquema" in d or roi is not None or sonda is not None:
+                    raise ValueError("Blender no generó el índice de profundidad para --formato ascii_v2.")
+                d["ascii_v2"] = indice_ascii_previo(md)
+                reescribir = True
+        if contrato == "v2" or d.get("estado") == "UNKNOWN" or any(
+                h["estado"] == "UNKNOWN" for h in d.get("hallazgos", [])):
+            d.setdefault("tipo", "modelo")
+            d.setdefault("causas", [])
+            aplicar_contrato(d, origen or huella_origen(modelo), fuente="tacto", contrato=contrato)
+            reescribir = True
+        if formato == "braille_legado":
+            md.write_text(informe(d), encoding="utf-8")
+        elif d.get("causas"):
+            with md.open("a", encoding="utf-8") as archivo:
+                archivo.write("\n" + "\n".join(d["causas"]) + "\n")
+        if reescribir:
+            js.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        publicar_tacto(temporal, salida)
+        return d
 
 
 def informe(d):
@@ -42,6 +111,8 @@ def informe(d):
          f"{d['piezas']} piezas · {d['triangulos']} triángulos · {d['medidas_m'][0]} × {d['medidas_m'][1]} × {d['medidas_m'][2]} m · "
          f"{d['apoyos']} puntos de apoyo · {len(d['flotantes'])} flotantes", "",
          "| Regla | Valor | ¿Cumple? |", "| --- | --- | --- |"]
+    if d.get("causas"):
+        s[4:4] = [*(f"- {causa}" for causa in d["causas"]), ""]
     for k, v in r.items():
         val = {x: y for x, y in v.items() if x not in ("ok", "cuales") and y is not None}
         s.append(f"| {k} | {val} | {'sí' if v['ok'] else '**no**'} |")
@@ -159,7 +230,7 @@ def diferencias(a, b):
     return out or ["sin cambios que se noten al tacto"]
 
 
-def main():
+def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8")  # la consola de Windows no imprime braille ni flechas en cp1252
     ap = argparse.ArgumentParser()
     ap.add_argument("modelo", type=Path)
@@ -168,24 +239,39 @@ def main():
     ap.add_argument("--tris-max", type=int, default=None, help="único límite duro: falla si se pasa")
     ap.add_argument("--nivel", choices=("masas", "estandar", "heroe"), default="estandar", help="rango de detalle esperado")
     ap.add_argument("--eje-largo", choices=("x", "y"), help="eje longitudinal del perfil y de las secciones")
-    ap.add_argument("--ver", action="store_true", help="abre Blender con ventana para ver el modelo mientras se palpa (opcional)")
+    ap.add_argument("--suelo-z", type=float)
+    ap.add_argument("--modo-apoyo")
+    ap.add_argument("--formato", choices=FORMATOS, default="braille_legado")
+    ap.add_argument("--roi", metavar="ROI.json", help="ventanas de medida con --formato ascii_v2")
+    ap.add_argument("--sonda", metavar="SONDA.json", help="sondas de distancia con --formato ascii_v2")
+    ap.add_argument("--contrato", choices=("legado", "v2"), default="legado")
+    ap.add_argument("--permitir-inconcluso", action="store_true")
     ap.add_argument("--taller", action="store_true", help="vigila el archivo y vuelve a palpar cuando cambia")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     sal = a.salida or a.modelo.parent / "_tacto"
-    d = palpar(a.modelo, sal, a.tris, a.nivel, a.tris_max, a.eje_largo, a.ver)
+    opciones = dict(suelo_z=a.suelo_z, modo_apoyo=a.modo_apoyo, formato=a.formato, contrato=a.contrato,
+                    roi=a.roi, sonda=a.sonda)
+    d = palpar(a.modelo, sal, a.tris, a.nivel, a.tris_max, a.eje_largo, **opciones)
     print(f"TACTO {d['veredicto']}: {d['piezas']} piezas, {d['triangulos']} tris, flotantes {len(d['flotantes'])}, "
           f"área alineada {d['superficie']['area_alineada_con_ejes']}, detalle {d['reglas']['detalle_minimo']['valor']} → {sal / 'tacto.md'}")
+    for causa in d.get("causas", []):
+        print(causa)
     if not a.taller:
-        return 0 if d["veredicto"] == "PASS" else 1
+        resultado = d if "estado" in d else {"estado": {"FALLA": "FAIL"}.get(d["veredicto"], d["veredicto"])}
+        return codigo_revision(resultado, a.contrato, a.permitir_inconcluso)
     visto = a.modelo.stat().st_mtime
     while True:  # modo taller: cada guardado del modelo se vuelve a palpar
         time.sleep(15)
         if a.modelo.stat().st_mtime != visto:
             visto = a.modelo.stat().st_mtime
-            nuevo = palpar(a.modelo, sal, a.tris, a.nivel, a.tris_max, a.eje_largo)
+            nuevo = palpar(a.modelo, sal, a.tris, a.nivel, a.tris_max, a.eje_largo, **opciones)
             print(time.strftime("%H:%M"), "·", " · ".join(diferencias(d, nuevo)), flush=True)
             d = nuevo
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError) as exc:
+        print(f"Error de tacto. {exc}", file=sys.stderr)
+        sys.exit(2)

@@ -1,7 +1,7 @@
 """Auditoría de soportes: cuánto cuerpo sostiene cada hueso (el visor lo lanza; el veredicto lo da visor.py).
 blender -b MODELO.blend --python soportes_blender.py -- SALIDA.json
 
-Lo aprendido con un cuerpo humano de prueba: un solo hueso (`raiz`) sostenía pelvis, abdomen, pecho, espalda, cuello y cabeza, y cuando algo tiraba de él se rompía medio
+Lo aprendido con el cuerpo base: un solo hueso (`raiz`) sostenía pelvis, abdomen, pecho, espalda, cuello y cabeza, y cuando algo tiraba de él se rompía medio
 cuerpo; y había huesos de apoyo (las láminas de la cadera) que no sostenían nada. Para cada hueso, con todas las mallas que deforma el esqueleto:
 - vértices con peso > 0,5 y > 0,05 (en % del total);
 - alto de su zona fuerte (m) y en % de la altura del modelo;

@@ -30,18 +30,32 @@ encajan. La causa es que coloca cada pieza con coordenadas sueltas y tiene que c
   con materiales de una paleta fija. Está pensado para modelos «de ingeniería», sin cajas apiladas.
 - **`taller_tacto`**: lanza rayos desde cinco lados y devuelve la silueta en braille Unicode, el relieve, cortes por los ejes, piezas flotantes,
   salud de la malla y una nota de 0 a 100. Dice si el modelo parece hecho de cajas. Su modo «taller» avisa de lo que cambió cada vez que guardas.
-- **`visor`**: el supervisor. **Un comando, cualquier modelo 3D** (`.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply`): lo pasa por el taller de tacto y da un
-  veredicto **PASS / FALLA con los motivos** (`revision.json` y `revision.md`). Código de salida 0 = PASS, 1 = FALLA, 2 = no se pudo revisar,
-  para que lo use un agente o un script sin leer nada. La idea es que la persona no tenga que fiarse de lo que dice la IA: el visor mide.
+- **`visor`**: el supervisor. **Un comando, cualquier modelo 3D** (`.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply`): da un veredicto
+  **PASS / FALLA con los motivos** (`revision.json` y `revision.md`). Código de salida 0 = PASS, 1 = FALLA, 2 = no se pudo revisar, para que lo use un
+  agente o un script sin leer nada. La idea es que la persona no tenga que fiarse de lo que dice la IA: el visor mide. Subcomandos:
+  `modelo` (taller de tacto), `deformacion` y `soportes` (modelos con piel y esqueleto), `rigido` (robots y máquinas de piezas rígidas: cruces,
+  pistones, agarres y límites de cada articulación). Con `--contrato v2`, lo que no puede decidir sale `UNKNOWN` en vez de un PASS inventado.
+  Ver [`visor/LEEME.md`](visor/LEEME.md).
 - **`blender_addon/visor_universal.py`**: el mismo visor **dentro de Blender**. Añade una pestaña «Visor» en el panel lateral de la vista 3D
   (tecla N) con el botón «Revisar modelo». Guarda una copia de tu escena, la revisa en un Blender en segundo plano (sin parar el tuyo ni tocar
   tu archivo) y muestra PASS / FALLA, la calidad y los motivos. Instalación: Edit > Preferences > Add-ons > Install from Disk > ese archivo, y
   en sus preferencias eliges la carpeta de este repositorio.
 - **`texturizador_blender`**: solo los módulos de materiales y exportación que usa `kit_hardsurface`.
-- **`movimiento`** (nuevo): **revisión en movimiento** para modelos con esqueleto. Mueve el esqueleto y mide piel rasgada, hoyos y bultos que solo salen al posar,
-  piel que se pliega sobre sí misma (cruces de la malla, separando los contactos naturales) y en qué ha empeorado frente a la versión anterior; una **auditoría de
-  soportes** (un hueso que sostiene medio cuerpo, huesos sin peso); un **mapa anatómico** de 39 regiones sacado del esqueleto; y una **receta de capas** que reconstruye
-  un modelo aplicando capas sobre una base y comprueba que cada una solo tocó su zona. Ver `movimiento/LEEME.md`.
+- **`movimiento`**: **revisión en movimiento** para modelos con esqueleto. Mueve el esqueleto y mide piel rasgada, hoyos y bultos que solo salen al
+  posar, piel que se atraviesa a sí misma (cada defecto con identidad: nuevo, persistente, agravado o eliminado frente a la versión anterior), una
+  **auditoría de soportes**, un **mapa anatómico** de 39 regiones y una **receta de capas** que reconstruye un modelo y comprueba que cada capa solo
+  tocó su zona. Ver `movimiento/LEEME.md`.
+- **Contacto personaje–objeto** (`visor/contacto_blender.py`, nuevo): cuánto entra cada zona del cuerpo en un asiento, un mango o un equipo, y si es
+  agarre, apoyo, contacto funcional o penetración.
+
+## Novedades (diciembre de 2026)
+
+- El visor gana `deformacion`, `soportes` y `rigido`; los scripts del antiguo `movimiento/` pasan a `visor/`.
+- **Taller de tacto:** regla de apoyo en el suelo (`--modo-apoyo suelo|suspendido`), formato `ascii_v2` con ventanas (`--roi`) y sondas de distancia
+  (`--sonda`). La sonda dice «no lo sé» en caras muy inclinadas (más de 45°) o rendijas más finas que su resolución, con la incertidumbre calculada,
+  en vez de dar una distancia poco fiable.
+- Identidad de los defectos de piel entre poses y versiones (`visor/defectos.py`).
+- Contacto personaje–objeto (`visor/contacto_blender.py`).
 
 ## Ejemplo
 
@@ -69,12 +83,13 @@ Necesitas **Blender 5.2** y Python 3.12 con `numpy`.
 
 ```
 blender -b --factory-startup --python kit_cadena/pruebas/pata_longinus.py -- CARPETA_SALIDA
-py -3.12 taller_tacto/tacto.py CARPETA_SALIDA/pata.blend --salida CARPETA_SALIDA/tacto
-py -3.12 visor/visor.py CARPETA_SALIDA/pata.blend --salida CARPETA_SALIDA/revision   # veredicto PASS/FALLA
+py -3.12 taller_tacto/tacto.py CARPETA_SALIDA/pata.blend --salida CARPETA_SALIDA/tacto --modo-apoyo suspendido
+py -3.12 visor/visor.py modelo CARPETA_SALIDA/pata.blend --salida CARPETA_SALIDA/revision --modo-apoyo suspendido   # veredicto PASS/FALLA
 ```
 
 La primera deja `pata.blend`, una lámina de cuatro vistas y la tabla de anclajes, y falla si las comprobaciones no cuadran.
-La segunda palpa el modelo (en `taller_tacto/tacto.py` hay una constante `BLENDER` con la ruta a Blender: cámbiala si lo tienes en otro sitio).
+La segunda palpa el modelo. La pata va suelta, sin apoyarse en el suelo: por eso `--modo-apoyo suspendido` (sin él, la regla de apoyo da FALLA).
+Blender se busca en `VISOR_BLENDER`, luego en el PATH y luego en la ruta de instalación de Windows.
 
 Otras dos pruebas que vienen en el repositorio:
 
@@ -85,20 +100,14 @@ py -3.12 taller_tacto/probar_cajas.py                                           
 
 Resultados al prepararlo: el catálogo da `KIT_PRUEBAS_OK` (15 familias, 46 piezas unidas, 0 flotantes) y la prueba de cajas da FALLA, FALLA y PASS, como se espera.
 
-Resultado medido al preparar este repositorio: la pata da 14 anclajes, 38 piezas, 12.812 triángulos, 0 piezas flotantes y `TACTO PASS`; el visor da `PASS`, calidad 89/100.
+Resultado medido al preparar este repositorio (5 de diciembre de 2026): la pata da 14 anclajes, 38 piezas, 12.812 triángulos, 0 piezas flotantes y
+`TACTO PASS`; el visor da `PASS`, calidad 89/100. `deformacion`, `soportes` y `rigido` se probaron con un cuerpo humano con esqueleto.
 
-## Verlo en pantalla (opcional)
+## Verlo en pantalla
 
-Por defecto Blender trabaja **sin ventana**. Si quieres ver el modelo mientras se revisa, añade `--ver`:
-
-```
-py -3.12 visor/visor.py MODELO.blend --ver
-py -3.12 taller_tacto/tacto.py MODELO.blend --ver
-```
-
-Se abre Blender con el modelo cargado y la ventana **se queda abierta** para que lo mires; la cierras tú. Para ver cómo se **construye** un modelo, ejecuta
-el script del agente con Blender abierto en vez de en segundo plano: quita `-b` del comando (`blender --python kit_cadena/pruebas/pata_longinus.py -- CARPETA`).
-Límite: Blender no redibuja mientras corre un script, así que la escena aparece completa al terminar, no pieza a pieza.
+Blender trabaja **sin ventana**. Para ver cómo se **construye** un modelo, ejecuta el script del agente con Blender abierto: quita `-b` del comando
+(`blender --python kit_cadena/pruebas/pata_longinus.py -- CARPETA`). Blender no redibuja mientras corre un script, así que la escena aparece completa al
+terminar. La opción `--ver` de la versión anterior del visor no está en esta (ver «Pendiente»).
 
 ## Formatos
 
@@ -109,12 +118,15 @@ Para modelos de varias piezas, mejor `.blend`, `.glb` o `.fbx`.
 ## Pendiente
 
 - Visor para vídeo, imagen y audio con criterios generales (hoy los calibrados son de nuestros robots).
+- Volver a poner `--ver` (abrir Blender con ventana mientras se revisa).
+- `soportes` con modelos de dos esqueletos (uno de mando y otro que deforma).
 - Probar con más modelos y más versiones de Blender.
 
 ## Documentación
 
 - [`kit_cadena/EXPLICACION.md`](kit_cadena/EXPLICACION.md): cómo funciona todo, sin código.
-- [`kit_cadena/LEEME.md`](kit_cadena/LEEME.md) y [`kit_hardsurface/LEEME.md`](kit_hardsurface/LEEME.md) y [`taller_tacto/LEEME.md`](taller_tacto/LEEME.md): referencia de cada parte.
+- [`kit_cadena/LEEME.md`](kit_cadena/LEEME.md), [`kit_hardsurface/LEEME.md`](kit_hardsurface/LEEME.md), [`taller_tacto/LEEME.md`](taller_tacto/LEEME.md),
+  [`visor/LEEME.md`](visor/LEEME.md) y [`movimiento/LEEME.md`](movimiento/LEEME.md): referencia de cada parte.
 - [`kit_cadena/INVESTIGACION.md`](kit_cadena/INVESTIGACION.md): trabajos parecidos que encontramos.
 
 ## Límites
@@ -124,7 +136,7 @@ Para modelos de varias piezas, mejor `.blend`, `.glb` o `.fbx`.
 - Algunas piezas gastan muchos triángulos (pernos, rótulas).
 - Lo bonito o feo lo decide el ojo de una persona: la herramienta evita errores, no garantiza un buen diseño.
 - El visor de este repositorio solo revisa modelos 3D. El complemento de Blender se probó sin ventana (llamando al botón por código); no se miró el panel a ojo. En nuestro laboratorio hay una versión que también revisa vídeo, imagen y audio, pero sus criterios están calibrados con nuestros proyectos y no se incluye. Ver «Pendiente».
-- Solo se probó en Windows con Blender 5.2. No se probó el caso `FALLA` del visor con un modelo de cajas en esta copia.
+- Solo se probó en Windows con Blender 5.2.
 
 ## Licencia
 
